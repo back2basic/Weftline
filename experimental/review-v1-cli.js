@@ -13,6 +13,7 @@ import {createReviewDiscovery} from './review-v1-discovery.js';
 import {createReviewResolution} from './review-v1-resolution.js';
 import {reviewBoardPage} from './review-v1-ui.js';
 import {createNodeAuthAdapter} from '../src/node-auth-adapter.js';
+import {createTeamTaskListRoute} from '../src/team-task-list.js';
 import {createKnowledgeV2Adapter} from '../src/private-knowledge-listener.js';
 import {createTeamMembershipProvider} from '../src/appwrite-team-membership.js';
 import {knowledgeV2Page} from '../src/private-knowledge-v2-ui.js';
@@ -28,6 +29,9 @@ const path=x=>typeof x==='string'&&isAbsolute(x)&&!x.includes('\0');
 try {
  const e=process.env;
  const proxy=e.WEFTLINE_REVIEW_PROXY==='1';
+ const humanBoardEnabled=e.WEFTLINE_REVIEW_HUMAN_BOARD==='1';
+ if(e.WEFTLINE_REVIEW_HUMAN_BOARD!==undefined&&(!humanBoardEnabled||!proxy||e.WEFTLINE_REVIEW_AUTH!=='1'))throw Error('Invalid configuration');
+ if(humanBoardEnabled&&![e.WEFTLINE_REVIEW_HUMAN_BOARD_ID,e.WEFTLINE_REVIEW_HUMAN_TEAM_ID,e.WEFTLINE_REVIEW_HUMAN_DATABASE_ID,e.WEFTLINE_REVIEW_HUMAN_TABLE_ID].every(id))throw Error('Invalid configuration');
  const readOnly=e.WEFTLINE_REVIEW_READ_ONLY==='1';
  const scopedAgent=e.WEFTLINE_REVIEW_AGENT_SCOPED_WRITES==='1';
  const scopedKnowledge=e.WEFTLINE_REVIEW_KNOWLEDGE_AGENT_SCOPED_READ==='1';
@@ -84,6 +88,8 @@ try {
  const page=e.WEFTLINE_REVIEW_UI==='1'?reviewBoardPage(e.WEFTLINE_REVIEW_BOARD):null;
  const knowledgePage=enabledKnowledge?knowledgeV2Page(e.WEFTLINE_REVIEW_BOARD,Number(e.WEFTLINE_KNOWLEDGE_PAYLOAD_MAX_BYTES),!!knowledgeList):null;
  const versionedPage=e.WEFTLINE_REVIEW_KNOWLEDGE_VERSIONED_UI==='1'?versionedKnowledgeReadPage({write:e.WEFTLINE_REVIEW_KNOWLEDGE_VERSIONED_WRITE_UI==='1',boardId:e.WEFTLINE_REVIEW_BOARD}):null;
+ const humanBoard=humanBoardEnabled?createTeamTaskListRoute({enabled:true,trustedOrigin:publicOrigin,endpoint,approvedEndpoint,project,boardId:e.WEFTLINE_REVIEW_HUMAN_BOARD_ID,teamId:e.WEFTLINE_REVIEW_HUMAN_TEAM_ID,databaseId:e.WEFTLINE_REVIEW_HUMAN_DATABASE_ID,tableId:e.WEFTLINE_REVIEW_HUMAN_TABLE_ID,transport:knowledgeTransport}):null;
+ let humanBoardAdapter;
  if(page&&versionedPage)page.html=page.html.replace('<h1>Review local board</h1>','<h1>Review local board</h1><nav><a href="/knowledge/versioned/page">Versioned knowledge</a></nav>');
  if(page&&knowledge)page.html=page.html.replace('<h1>Review local board</h1>','<h1>Review local board</h1><nav><a href="/knowledge/v2/page">Private knowledge</a></nav>');
  if(knowledgePage)knowledgePage.html=knowledgePage.html.replace('<title>Private knowledge v2</title>','<title>Private knowledge v2</title><nav><a href="/">Review board</a></nav>');
@@ -112,13 +118,19 @@ try {
   const scopedWriteMethod=!!versioned&&scopedKnowledgeWrite&&['create','edit','reconcile'].find(x=>req.url==='/knowledge/versioned/scoped-'+x);
   if(scopedKnowledgeWrite&&['/knowledge/versioned/create','/knowledge/versioned/edit','/knowledge/versioned/reconcile'].includes(req.url))return reject(404);
   const isVersioned=!!versioned&&(versionedRoutes.has(req.url)||isScopedKnowledge||isScopedKnowledgeList||scopedWriteMethod);
+  const isHumanBoard=!!humanBoard&&req.url==='/board';
   const isScoped=scopedAgent&&['/review/scoped-transition','/review/scoped-receipt'].includes(req.url);
-  if(!isAuth&&!isList&&!isVersioned&&!isScoped&&!['/review/genesis','/review/transition','/review/receipt','/review/task','/review/discovery','/review/resolve'].includes(req.url))return reject(404);
-  if(req.method!==(isAuth&&req.url==='/account'?'GET':'POST'))return reject(405);
-  const originOk=count('origin')===1&&req.headers.origin===expectedOrigin||count('origin')===0&&isAuth&&req.url==='/account';
-  if(forwarded||count('host')!==1||req.headers.host!==expectedHost||!originOk||count('sec-fetch-site')!==1||req.headers['sec-fetch-site']!=='same-origin'||count('sec-fetch-mode')!==1||req.headers['sec-fetch-mode']!=='cors'||count('sec-fetch-dest')!==1||req.headers['sec-fetch-dest']!=='empty')return reject(403);
-  if((req.method==='POST'&&(count('content-type')!==1||req.headers['content-type']!=='application/json'))||count('content-encoding')||(isAuth&&req.url==='/login'?count('cookie')>1:isAuth&&req.url==='/account'?count('cookie')>1:count('cookie')!==1))return reject(400);
+  if(!isAuth&&!isList&&!isVersioned&&!isHumanBoard&&!isScoped&&!['/review/genesis','/review/transition','/review/receipt','/review/task','/review/discovery','/review/resolve'].includes(req.url))return reject(404);
+  if(req.method!==(isAuth&&req.url==='/account'||isHumanBoard?'GET':'POST'))return reject(405);
+  const originOk=count('origin')===1&&req.headers.origin===expectedOrigin||count('origin')===0&&(isHumanBoard||isAuth&&req.url==='/account');
+  const fetchMetadataOk=isHumanBoard
+    ?count('sec-fetch-site')===1&&req.headers['sec-fetch-site']==='same-origin'&&count('sec-fetch-mode')===1&&req.headers['sec-fetch-mode']==='navigate'&&count('sec-fetch-dest')===1&&req.headers['sec-fetch-dest']==='document'
+    :count('sec-fetch-site')===1&&req.headers['sec-fetch-site']==='same-origin'&&count('sec-fetch-mode')===1&&req.headers['sec-fetch-mode']==='cors'&&count('sec-fetch-dest')===1&&req.headers['sec-fetch-dest']==='empty';
+  if(forwarded||count('host')!==1||req.headers.host!==expectedHost||!originOk||!fetchMetadataOk||isHumanBoard&&(count('transfer-encoding')>0||count('content-length')>0&&req.headers['content-length']!=='0'))return reject(403);
+  const invalidCookieCount=isHumanBoard?count('cookie')>1:isAuth&&req.url==='/login'?count('cookie')>1:isAuth&&req.url==='/account'?count('cookie')>1:count('cookie')!==1;
+  if((req.method==='POST'&&(count('content-type')!==1||req.headers['content-type']!=='application/json'))||count('content-encoding')||invalidCookieCount)return reject(400);
   if(isAuth&&req.url==='/login'&&count('cookie')&&req.headers.cookie.split(';').filter(x=>x.trim().startsWith('__Host-weftline=')).length>1)return reject(400);
+  if(isHumanBoard){if(active>=4||knowledgeGate.active>=4)return reject(503);active++;if(!humanBoardAdapter)humanBoardAdapter=createNodeAuthAdapter({origin:expectedOrigin,endpoint,project,transport:knowledgeTransport},request=>humanBoard(request));Promise.resolve(humanBoardAdapter(req,res)).finally(()=>active--).catch(()=>reject(503));return;}
   if(isAuth){if(active>=4)return reject(503);active++;if(!auth){const object=(bytes,keys)=>{const x=parseGuardedJson(bytes);if(!x||typeof x!=='object'||Array.isArray(x)||Object.keys(x).length!==keys.length||!keys.every(k=>Object.hasOwn(x,k)))throw Error('Invalid');return x;};auth=createNodeAuthAdapter({origin:expectedOrigin,endpoint,project,approvedEndpoint,approvedProject,parseLogin:b=>object(b,['email','password']),parseLogout:b=>object(b,[])});}Promise.resolve(auth(req,res)).finally(()=>active--).catch(()=>{});return;}
   const cookies=(req.headers.cookie??'').split(';').map(x=>x.trim()).filter(x=>x.startsWith('__Host-weftline=')),session=cookies.length===1?cookies[0].slice(16):'';
   if(!/^[\x21\x23-\x2b\x2d-\x3a\x3c-\x5b\x5d-\x7e]{1,4096}$/.test(session))return reject(401);
