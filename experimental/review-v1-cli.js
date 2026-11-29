@@ -88,7 +88,7 @@ try {
  const page=e.WEFTLINE_REVIEW_UI==='1'?reviewBoardPage(e.WEFTLINE_REVIEW_BOARD):null;
  const knowledgePage=enabledKnowledge?knowledgeV2Page(e.WEFTLINE_REVIEW_BOARD,Number(e.WEFTLINE_KNOWLEDGE_PAYLOAD_MAX_BYTES),!!knowledgeList):null;
  const versionedPage=e.WEFTLINE_REVIEW_KNOWLEDGE_VERSIONED_UI==='1'?versionedKnowledgeReadPage({write:e.WEFTLINE_REVIEW_KNOWLEDGE_VERSIONED_WRITE_UI==='1',boardId:e.WEFTLINE_REVIEW_BOARD}):null;
- const humanBoard=humanBoardEnabled?createTeamTaskListRoute({enabled:true,trustedOrigin:publicOrigin,endpoint,approvedEndpoint,project,boardId:e.WEFTLINE_REVIEW_HUMAN_BOARD_ID,teamId:e.WEFTLINE_REVIEW_HUMAN_TEAM_ID,databaseId:e.WEFTLINE_REVIEW_HUMAN_DATABASE_ID,tableId:e.WEFTLINE_REVIEW_HUMAN_TABLE_ID,transport:knowledgeTransport}):null;
+ const humanBoard=humanBoardEnabled?createTeamTaskListRoute({enabled:true,trustedOrigin:publicOrigin,endpoint,approvedEndpoint,project,boardId:e.WEFTLINE_REVIEW_HUMAN_BOARD_ID,teamId:e.WEFTLINE_REVIEW_HUMAN_TEAM_ID,databaseId:e.WEFTLINE_REVIEW_HUMAN_DATABASE_ID,tableId:e.WEFTLINE_REVIEW_HUMAN_TABLE_ID,rowReadKey:values.apikey,transport:knowledgeTransport}):null;
  let humanBoardAdapter;
  if(page&&versionedPage)page.html=page.html.replace('<h1>Review local board</h1>','<h1>Review local board</h1><nav><a href="/knowledge/versioned/page">Versioned knowledge</a></nav>');
  if(page&&knowledge)page.html=page.html.replace('<h1>Review local board</h1>','<h1>Review local board</h1><nav><a href="/knowledge/v2/page">Private knowledge</a></nav>');

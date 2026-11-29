@@ -1,5 +1,8 @@
-// Unwired, read-only experiment. Transport and process configuration are trusted.
-// Membership and rows are separate reads; revocation and pagination are not atomic.
+// Read-only experiment. When rowReadKey is configured, membership is checked
+// with the visitor session, then rows are read with a server key. This is
+// application-level team authorization, not Appwrite row-ACL enforcement.
+// Membership and rows are separate reads; revocation cannot retract an in-flight
+// read, and pagination is not atomic. Board/team scope must be trusted config.
 import {types} from 'node:util';
 import {createTeamMembershipProvider} from './appwrite-team-membership.js';
 
@@ -11,7 +14,7 @@ const fail = status => new Response('Board unavailable', {status,headers});
 
 export function createTeamTaskListRoute(options={}) {
   if (!options || types.isProxy(options) || Object.getPrototypeOf(options)!==Object.prototype) throw Error('Invalid configuration');
-  const c=Object.create(null), allowed=['enabled','endpoint','approvedEndpoint','project','boardId','teamId','databaseId','tableId','transport','pageSize','maxPages','timeoutMs','trustedOrigin'];
+  const c=Object.create(null), allowed=['enabled','endpoint','approvedEndpoint','project','boardId','teamId','databaseId','tableId','transport','rowReadKey','pageSize','maxPages','timeoutMs','trustedOrigin'];
   for (const key of Reflect.ownKeys(options)) {
     if (!allowed.includes(key)) throw Error('Invalid configuration');
     const d=Object.getOwnPropertyDescriptor(options,key);
@@ -19,8 +22,8 @@ export function createTeamTaskListRoute(options={}) {
     c[key]=d.value;
   }
   if (c.enabled!==true) return async ()=>fail(503);
-  const {endpoint,approvedEndpoint,project,boardId,teamId,databaseId,tableId,transport=globalThis.fetch,pageSize=25,maxPages=4,timeoutMs=10000}=c;
-  if (![databaseId,tableId].every(id) || typeof transport!=='function' || !Number.isSafeInteger(pageSize) || pageSize<1 || pageSize>100 || !Number.isSafeInteger(maxPages) || maxPages<1 || maxPages>20 || !Number.isSafeInteger(timeoutMs) || timeoutMs<1 || timeoutMs>10000) throw Error('Invalid configuration');
+  const {endpoint,approvedEndpoint,project,boardId,teamId,databaseId,tableId,transport=globalThis.fetch,rowReadKey,pageSize=25,maxPages=4,timeoutMs=10000}=c;
+  if (![databaseId,tableId].every(id) || rowReadKey!==undefined&&(typeof rowReadKey!=='string'||!rowReadKey||/\s/.test(rowReadKey)) || typeof transport!=='function' || !Number.isSafeInteger(pageSize) || pageSize<1 || pageSize>100 || !Number.isSafeInteger(maxPages) || maxPages<1 || maxPages>20 || !Number.isSafeInteger(timeoutMs) || timeoutMs<1 || timeoutMs>10000) throw Error('Invalid configuration');
   let origin;
   try { origin=new URL(c.trustedOrigin); } catch { throw Error('Invalid configuration'); }
   if (typeof c.trustedOrigin!=='string' || origin.protocol!=='https:' || origin.origin!==c.trustedOrigin || origin.username || origin.password) throw Error('Invalid configuration');
@@ -49,6 +52,8 @@ export function createTeamTaskListRoute(options={}) {
     try {
       const member=await Promise.race([membership({session,boardId,signal}),interrupted]);
       if (!member) return fail(403);
+      // This query is fixed from trusted process configuration and is sent only
+      // after the session-derived account has confirmed team membership.
       const rows=[], seen=new Set(); let cursor;
       for(let page=0;page<maxPages;page++) {
         signal.throwIfAborted();
@@ -56,7 +61,8 @@ export function createTeamTaskListRoute(options={}) {
         if(cursor) queries.push({method:'cursorAfter',values:[cursor]});
         const url=new URL(path);
         queries.forEach((q,i)=>url.searchParams.append(`queries[${i}]`,JSON.stringify(q)));
-        const response=await Promise.race([Promise.resolve().then(()=>{signal.throwIfAborted(); return transport(url.href,{method:'GET',headers:{'X-Appwrite-Project':project,Cookie:`a_session_${project}=${session}`},redirect:'error',signal}); }).then(r=>{if(signal.aborted) {try {void Promise.resolve(r.body?.cancel()).catch(()=>{});} catch {}} return r;}),interrupted]);
+        const rowHeaders={'X-Appwrite-Project':project,...(rowReadKey===undefined?{Cookie:`a_session_${project}=${session}`}:{'X-Appwrite-Key':rowReadKey})};
+        const response=await Promise.race([Promise.resolve().then(()=>{signal.throwIfAborted(); return transport(url.href,{method:'GET',headers:rowHeaders,redirect:'error',signal}); }).then(r=>{if(signal.aborted) {try {void Promise.resolve(r.body?.cancel()).catch(()=>{});} catch {}} return r;}),interrupted]);
         if(response.status!==200 || !response.body) {try {void Promise.resolve(response.body?.cancel()).catch(()=>{});} catch {} throw Error('provider');}
         reader=response.body.getReader(); const chunks=[]; let size=0;
         for(;;) {const {value,done}=await Promise.race([reader.read(),interrupted]); if(done) break; size+=value.byteLength; if(size>262144) throw Error('large'); chunks.push(value);}
@@ -75,7 +81,8 @@ export function createTeamTaskListRoute(options={}) {
       let body=columns.map(([status,label])=>`<section><h2>${label}</h2><ul>${rows.filter(r=>r.status===status).map(r=>`<li>${escape(r.title)} — ID: ${escape(r.$id)}</li>`).join('')}</ul></section>`).join('');
       const other=rows.filter(r=>!columns.some(([status])=>status===r.status));
       if(other.length) body+=`<section><h2>Unexpected status</h2><ul>${other.map(r=>`<li>${escape(r.title)} — ${escape(r.status)} — ID: ${escape(r.$id)}</li>`).join('')}</ul></section>`;
-      return new Response(`<!doctype html><html lang="en"><meta charset="utf-8"><title>Private tasks</title><main><h1>Private tasks</h1><p>Results may be partial and are not a snapshot; concurrent changes may be missed or repeated.</p>${body}</main></html>`,{headers});
+      const boundary=rowReadKey===undefined?'':`<p>Access is authorized by this application using trusted static board and team configuration. Task rows are read with a server-side key, so Appwrite row permissions do not enforce this team boundary. Membership checks and row reads are separate; a read already in flight is not retracted if membership is later removed.</p>`;
+      return new Response(`<!doctype html><html lang="en"><meta charset="utf-8"><title>Private tasks</title><main><h1>Private tasks</h1><p>Results may be partial and are not a snapshot; concurrent changes may be missed or repeated.</p>${boundary}${body}</main></html>`,{headers});
     } catch {if(reader) {try {void reader.cancel().catch(()=>{});} catch {}} return fail(signal.aborted?504:502);}
     finally {clearTimeout(timer);signal.removeEventListener('abort',stop);controller.abort();}
   };

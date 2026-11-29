@@ -66,7 +66,7 @@ async function startProxy(t,{enabled}) {
   const secret=randomBytes(32).toString('hex'),api=join(dir,'api'),preload=join(dir,'fixture.mjs'),reads=join(dir,'human-reads');
   writeFileSync(api,`apikey:synthetic\nprojectID:${project}\nendpoint:${endpoint}\n`);
   const fixture=new URL('./fixtures/review-v1-provider.js',import.meta.url).href;
-  writeFileSync(preload,`import {appendFileSync} from 'node:fs';await import(${JSON.stringify(fixture)});const base=globalThis.fetch;globalThis.fetch=async(url,options={})=>{const u=new URL(url);if(u.pathname==='/v1/tablesdb/db/tables/human/rows'){if(options.method!=='GET')throw Error('unexpected human-board write');const queries=u.searchParams.getAll('queries[0]').map(JSON.parse);if(queries[0]?.values?.[0]!=='human-board')throw Error('unexpected board query');appendFileSync(process.env.REVIEW_TEST_HUMAN_READS_FILE,'read\\n');return new Response(JSON.stringify({total:1,rows:[{$id:'task1',boardId:'human-board',title:'Fixture task',status:'ready'}]}));}return base(url,options);};`);
+  writeFileSync(preload,`import {appendFileSync} from 'node:fs';await import(${JSON.stringify(fixture)});const base=globalThis.fetch;globalThis.fetch=async(url,options={})=>{const u=new URL(url);if(u.pathname==='/v1/tablesdb/db/tables/human/rows'){if(options.method!=='GET'||options.headers['X-Appwrite-Key']!=='synthetic')throw Error('human-board read must use the server key');if(options.headers.Cookie)throw Error('session cookie must not be used for row read');const queries=u.searchParams.getAll('queries[0]').map(JSON.parse);if(queries[0]?.values?.[0]!=='human-board')throw Error('unexpected board query');appendFileSync(process.env.REVIEW_TEST_HUMAN_READS_FILE,'read\\n');return new Response(JSON.stringify({total:1,rows:[{$id:'task1',boardId:'human-board',title:'Fixture task',status:'ready'}]}));}return base(url,options);};`);
   const env={
     PATH:process.env.PATH,TMPDIR:process.env.TMPDIR,NODE_OPTIONS:`--import ${preload}`,
     WEFTLINE_REVIEW_ENABLE:'1',WEFTLINE_REVIEW_PROTOCOL:'review-v1',WEFTLINE_REVIEW_AUTH:'1',WEFTLINE_REVIEW_PROXY:'1',
@@ -116,6 +116,9 @@ test('npm start proxy serves the opt-in read-only board only after session and T
   assert.equal(member.status,200);
   assert.match(member.text,/Fixture task/);
   assert.match(member.text,/not a snapshot/);
+  assert.match(member.text,/Appwrite row permissions do not enforce this team boundary/);
+  assert.match(member.text,/read already in flight is not retracted/);
+  assert.doesNotMatch(member.text,/synthetic|X-Appwrite-Key|a{64}/);
   assert.equal(member.headers['cache-control'],'no-store');
   assert.equal(proxy.readCount(),1);
 });
