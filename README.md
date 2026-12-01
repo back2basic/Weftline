@@ -1,29 +1,30 @@
-# Weftline
+# Weftline 0.1.0 candidate
 
-Weftline is an early-stage shared work board and knowledge system for people and agents.
+Weftline is an early-stage shared task-review workflow and versioned HTML knowledge store for people and agents. Appwrite is the selected datastore. This repository contains a working synthetic candidate, not a production-ready release.
 
-## Current prototype
+## Candidate capabilities
 
-This repository includes an experimental personal human task list backed by a dedicated Appwrite development project. Its experimental task handler implements owner-scoped task creation and listing, but the HTTP board and sign-in are currently unavailable; it is not a shared board, production service, or agent integration. Agent execution stays disabled. Claims, holds, fencing, audit history, recovery, and task transitions are not implemented in the persistence path. Do not use it to dispatch real work or enforce security.
+- The review-v1 task workflow creates a `ready` task, lets an authorized worker claim and submit it for review, and lets a different authorized reviewer approve or reject it. A reviewer can hold only an unclaimed `ready` task; release returns it to `ready`. Claimed/review tasks are not pausable, and there is no free-form blocked reason.
+- The human review-board page and optional knowledge pages are served by the experimental review-v1 listener. Appwrite-backed auth, task routes, and versioned knowledge routes are opt-in and require explicit, validated runtime configuration.
+- The experimental stdio MCP adapter can expose review discovery/resolution, task mutations, and versioned knowledge tools when each group is separately enabled and configured. When the listener and agent adapter use the same validated handoff namespace, task versions persist an instruction-document ID and a claim-specific deliverable-document ID; `resolve` returns the stored links, and the human board displays them. `handoff_candidates` remains advisory only and is not the source of truth. Linking an ID does not prove that the document exists, is current, or is readable; the separate knowledge authorization still applies.
+- Knowledge writes require exact-intent journaling and receipt reconciliation. The current serialized-version limit is at most 1,024 UTF-8 bytes. The browser's local draft is not durable; only a confirmed backend write is persistent.
 
-The HTTP server deliberately returns 503 for board data and task routes even when configured, and login POST is disabled. Logout remains available for existing sessions when configuration is valid: it attempts upstream revocation and only clears the secure cookie after confirmed success. This implementation is not yet verified against a real Appwrite session; failure returns 503 without claiming revocation. Login abuse controls remain unverified, so do not expose or use the board. A previous worker reported a real two-user row-isolation test, but independent reproduction and evidence are outstanding. Row security is a required deployment prerequisite, not established by local tests.
+## Production boundary and known gaps
 
-The server defaults to `HOST=127.0.0.1`; an explicit `HOST=0.0.0.0` can support a separate proxy container but exposes the listener on all container interfaces. The server does not terminate TLS. A trusted, access-controlled HTTPS reverse proxy and network isolation are required; no proxy, deployment, TLS boundary or public route has been verified here. Origin checking is not a replacement for network isolation or trusted proxy configuration. Login requires a client-scoped, effectively rate-limited flow that actually supplies a usable session securely, tested against the actual Appwrite version and proxy topology. Distributed and multi-replica abuse protection cannot be assumed from a per-process IP counter. The server-key login was disabled rather than treating Appwrite client limits as effective.
+Do not create test users, memberships, tasks, documents, or permissions in production Appwrite resources, and do not change production configuration or deploy without exact scoped authorization. Use synthetic fixtures for development and tests. Do not put credentials or private project data in this public repository, logs, or chat.
 
-The current internal handler displays only the first page and warns that additional tasks may be missing; pagination is not implemented. Independent review of the exact final candidate remains required. No agent execution is enabled.
+The public hostname currently serves a preview. The versioned-knowledge page labels itself a local experiment and its unsaved draft is lost on reload or authentication change. Synthetic tests do not establish production Appwrite permissions, independently authenticated Codex/T3/Hermes access, effective revocation, login-abuse protection, or deployment security. Automatic agent execution is not provided. Weftline 0.1.0 is not release-ready until those gaps are addressed and the authenticated human and independent-agent workflows are verified against the authorized target.
 
-Run the tests with Node.js 22 or newer:
+## Local verification
+
+Requires Node.js 22 or newer. From the repository root:
 
 ```sh
-node --test
+pnpm --dir experimental/agent-mcp install --frozen-lockfile --ignore-scripts
+pnpm test
+node --test experimental/agent-mcp/test/*.test.js
 ```
 
-The rule models `ready → in_progress → review → done` with a `blocked` state. A held task cannot enter `in_progress`. These initial domain rules are subject to review and are not a substitute for server-side authorization or concurrency control.
+The root suite and dedicated MCP suite overlap; do not add their counts. Optional Hermes/Codex client probes are not part of the default run and may start provider sessions. No provider-backed probe is needed for routine synthetic tests.
 
-## Next milestones
-
-- Review and harden the authenticated Appwrite development integration before any exposure.
-- Design and test atomic claims, holds, audit history, and recovery against the real persistence boundary before enabling any workers.
-- Extend the personal list into a shared human board and permission-aware documents. Public indexing is undecided.
-
-Do not deploy, expose services, migrate data, or retire VaultBridge without separate authorization and validation.
+Keep VaultBridge canonical until a replacement is explicitly approved and verified. Do not deploy, expose services, migrate data, or retire VaultBridge without separate authorization and validation.

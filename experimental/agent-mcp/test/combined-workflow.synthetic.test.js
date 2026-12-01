@@ -59,7 +59,7 @@ for(const order of ['knowledge-first','writes-first']) test(`combined stdio proc
     transport._process.stdout.on('data',c=>stdout+=c);const closed=new Promise(r=>transport._process.once('close',r));clients.push({client,closed,stderr:()=>stderr,stdout:()=>stdout});return client;
   }
   const alice=await connect('alice','alice',true), bob=await connect('bob','bob',true), mismatch=await connect('alice','bob',true);
-  assert.deepEqual((await alice.listTools()).tools.map(x=>x.name),['discover','resolve','knowledge_read_version','knowledge_list','claim','submit','approve','reject','reconcile']);
+  assert.deepEqual((await alice.listTools()).tools.map(x=>x.name),['discover','resolve','knowledge_read_version','knowledge_list','claim','submit','approve','reject','hold','release','reconcile']);
   const call=async(client,name,args)=>{const result=await client.callTool({name,arguments:args});assert.notEqual(result.isError,true);return JSON.parse(result.content[0].text);};
   const read=client=>call(client,'knowledge_read_version',{documentId:'doc',generation:0});
   assert.deepEqual(await read(alice),{status:'advisory',version});

@@ -6,14 +6,29 @@ const gen=x=>Number.isSafeInteger(x)&&x>=0&&x<1000000;
 const hash=(...x)=>createHash('sha256').update(JSON.stringify(x)).digest('hex').slice(0,32);
 const exact=(x,keys)=>x&&typeof x==='object'&&!Array.isArray(x)&&Object.keys(x).length===keys.length&&keys.every(k=>Object.hasOwn(x,k));
 const title=x=>typeof x==='string'&&x.length>0&&x.trim().length>0;
+const follows=(a,b)=>{
+ const state=(a.state==='ready'&&['claimed','held'].includes(b.state))||(a.state==='held'&&b.state==='ready')||(a.state==='claimed'&&b.state==='review'&&a.claimant===b.claimant)||(a.state==='review'&&['claimed','completed'].includes(b.state)&&a.claimant===b.claimant);
+ if(!state)return false;
+ const linked=Object.hasOwn(a,'instructionsDocument'),nextLinked=Object.hasOwn(b,'instructionsDocument');
+ if(linked!==nextLinked)return false;
+ if(!linked)return true;
+ if(a.instructionsDocument!==b.instructionsDocument)return false;
+ const newClaim=(a.state==='ready'&&b.state==='claimed')||(a.state==='review'&&b.state==='claimed');
+ return newClaim?b.deliverableDocument!==null&&b.deliverableDocument!==a.deliverableDocument:a.deliverableDocument===b.deliverableDocument;
+};
 function recognized(row,board) {
  const x=row.data;if(!x||x.board!==board||Buffer.byteLength(JSON.stringify(x))>1024)return false;
  switch(x.kind) {
  case 'review-guard-v1':return exact(x,['kind','board','user','generation','state','role'])&&id(x.user)&&gen(x.generation)&&['active','revoked'].includes(x.state)&&['worker','reviewer','reader'].includes(x.role)&&row.id===guardId(board,x.user,x.generation);
- case 'review-task-v1':return exact(x,['kind','board','task','generation','state','claimant'])&&id(x.task)&&gen(x.generation)&&((x.generation===0&&x.state==='ready'&&x.claimant===null)||(x.generation>0&&['claimed','review','completed'].includes(x.state)&&id(x.claimant)))&&row.id===taskVersionId(board,x.task,x.generation);
+ case 'review-task-v1': {
+  const links=Object.hasOwn(x,'instructionsDocument')&&Object.hasOwn(x,'deliverableDocument');
+  if(Object.hasOwn(x,'instructionsDocument')!==Object.hasOwn(x,'deliverableDocument'))return false;
+  const keys=['kind','board','task','generation','state','claimant',...(links?['instructionsDocument','deliverableDocument']:[])];
+  return exact(x,keys)&&id(x.task)&&gen(x.generation)&&((x.state==='ready'&&x.claimant===null)||(x.generation>0&&x.state==='held'&&x.claimant===null)||(x.generation>0&&x.state==='claimed'&&id(x.claimant))||(x.generation>1&&x.state==='review'&&id(x.claimant))||(x.generation>2&&x.state==='completed'&&id(x.claimant)))&&(!links||/^i[0-9a-f]{32}$/.test(x.instructionsDocument)&&(x.deliverableDocument===null||/^d[0-9a-f]{32}$/.test(x.deliverableDocument)))&&row.id===taskVersionId(board,x.task,x.generation);
+ }
  case 'review-receipt-v1': {
   const keys=['kind','board','expectedActor','guardGeneration','operation','task','taskGeneration','action','user'];if(Object.hasOwn(x,'title'))keys.push('title');
-  return exact(x,keys)&&[x.user,x.operation,x.task].every(id)&&x.expectedActor===x.user&&gen(x.guardGeneration)&&x.guardGeneration<999998&&gen(x.taskGeneration)&&x.taskGeneration<999999&&['genesis','claim','submit','approve','reject'].includes(x.action)&&(x.action!=='genesis'||x.taskGeneration===0)&&(!Object.hasOwn(x,'title')||(x.action==='genesis'&&title(x.title)))&&row.id===hash('review-receipt-v1',board,x.user,x.operation);
+  return exact(x,keys)&&[x.user,x.operation,x.task].every(id)&&x.expectedActor===x.user&&gen(x.guardGeneration)&&x.guardGeneration<999998&&gen(x.taskGeneration)&&x.taskGeneration<999999&&['genesis','claim','submit','approve','reject','hold','release'].includes(x.action)&&(x.action!=='genesis'||x.taskGeneration===0)&&(!Object.hasOwn(x,'title')||(x.action==='genesis'&&title(x.title)))&&row.id===hash('review-receipt-v1',board,x.user,x.operation);
  }
  case 'review-admin-receipt-v1': {
   const keys=['kind','board','actor','operation','action','generation','role','admin'];if(x.action==='change')keys.push('newRole');
@@ -51,11 +66,11 @@ export function createReviewDiscovery({store,board}) {
    for(const {data:r} of rows){if(r.board!==board||r.kind!=='review-receipt-v1'||r.action!=='genesis')continue;
     let last=null,missing=false,bad=false;
     for(let n=0;n<5;n++){const v=await store.get(taskVersionId(board,r.task,n),{signal});check();if(v===null){missing=true;continue;}if(missing||!recognized({id:taskVersionId(board,r.task,n),data:v},board)||v.kind!=='review-task-v1'||v.task!==r.task||v.generation!==n){bad=true;break;}
-     if(last&&!((last.state==='ready'&&v.state==='claimed')||(last.state==='claimed'&&v.state==='review'&&v.claimant===last.claimant)||(last.state==='review'&&['claimed','completed'].includes(v.state)&&v.claimant===last.claimant))){bad=true;break;}last=v;
+     if(last&&!follows(last,v)){bad=true;break;}last=v;
     }
     const metadata=Object.hasOwn(r,'title')?'title-available':'legacy-title-unavailable';
     if(!last||bad)tasks.push({task:r.task,metadata,...(metadata==='title-available'?{title:r.title}:{}),state:'unknown'});
-    else tasks.push({task:r.task,metadata,...(metadata==='title-available'?{title:r.title}:{}),state:'unknown',observed:{state:last.state,claimant:last.claimant,generation:last.generation}});
+    else tasks.push({task:r.task,metadata,...(metadata==='title-available'?{title:r.title}:{}),state:'unknown',observed:{state:last.state,claimant:last.claimant,generation:last.generation,...(Object.hasOwn(last,'instructionsDocument')?{documents:{instructions:last.instructionsDocument,deliverable:last.deliverableDocument}}:{})}});
    }
    return {code:200,status:'partial',consistency:'advisory-non-snapshot',tasks,...(rows.length===25?{continuation:seal(prev,x.expectedActor,x.guardGeneration)}:{})};
   }catch{return {code:202,status:'unknown',consistency:'advisory-non-snapshot',...(authorized&&cursor?{continuation:x.continuation}:{})};}

@@ -75,6 +75,16 @@ test('opt-in MCP claims and submits through listener with persisted exact receip
  assert.equal((await client.callTool({name:'resolve',arguments:{task:'task',guardGeneration:2}})).isError,true);
  const reviewed=await client.callTool({name:'resolve',arguments:{task:'task',guardGeneration:3}});assert.notEqual(reviewed.isError,true);assert.equal(JSON.parse(reviewed.content[0].text).observed.state,'review');
  const rows=Object.values(JSON.parse(readFileSync(join(dir,'snapshot'))));assert(rows.some(r=>r.kind==='review-task-v1'&&r.generation===2&&r.state==='review'));
+ const created=await post('/review/genesis',{board:'b',expectedActor:'alice',guardGeneration:3,operation:'create2',task:'task2',taskGeneration:0,action:'genesis'});assert.equal(created,201);
+ const reviewerJournal=join(dir,'reviewer-journal');mkdirSync(reviewerJournal,{mode:0o700});
+ const reviewerArgs=[...base];reviewerArgs[reviewerArgs.indexOf('--actor')+1]='bob';reviewerArgs[reviewerArgs.indexOf('--guard')+1]='0';
+ const reviewerTransport=new StdioClientTransport({command:process.execPath,args:[...reviewerArgs,'--enable-writes','--journal',reviewerJournal,...scopeArgs(endpoint,project)],env:{PATH:process.env.PATH,HOME:process.env.HOME,TMPDIR:process.env.TMPDIR,WEFTLINE_AGENT_SESSION:'bob'},stderr:'pipe'});
+ const reviewer=new Client({name:'reviewer-hold-test',version:'1'});t.after(()=>reviewer.close());await reviewer.connect(reviewerTransport);
+ const held=await reviewer.callTool({name:'hold',arguments:{operation:'hold-task2',task:'task2',guardGeneration:0,taskGeneration:0}});assert.equal(JSON.parse(held.content[0].text).status,'recorded');
+ const heldView=await reviewer.callTool({name:'resolve',arguments:{task:'task2',guardGeneration:1}});const heldValue=JSON.parse(heldView.content[0].text);assert.equal(heldValue.observed?.state,'held',JSON.stringify(heldValue));
+ const released=await reviewer.callTool({name:'release',arguments:{operation:'release-task2',task:'task2',guardGeneration:1,taskGeneration:1}});assert.equal(JSON.parse(released.content[0].text).status,'recorded');
+ const resumed=await reviewer.callTool({name:'resolve',arguments:{task:'task2',guardGeneration:2}});const resumedValue=JSON.parse(resumed.content[0].text);assert.equal(resumedValue.observed?.state,'ready',JSON.stringify(resumedValue));
+ const claimedAfterRelease=await client.callTool({name:'claim',arguments:{operation:'claim-task2',task:'task2',guardGeneration:4,taskGeneration:2}});assert.equal(JSON.parse(claimedAfterRelease.content[0].text).status,'recorded');
  const beforeMismatch=readFileSync(join(dir,'snapshot'),'utf8'),writesBeforeMismatch=readFileSync(join(dir,'writes'),'utf8'),journalBeforeMismatch=readFileSync(join(journal,'intent.json'),'utf8');
  assert.deepEqual(JSON.parse(readFileSync(join(journal,'journal.marker'),'utf8')).scope,{endpoint,project,database:'db',table:'review'});
  const mismatchTransport=new StdioClientTransport({command:process.execPath,args:[...base,'--enable-writes','--journal',journal,...scopeArgs(endpoint,'different-project')],env:childEnv,stderr:'pipe'});

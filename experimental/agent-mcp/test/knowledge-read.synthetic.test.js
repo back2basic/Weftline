@@ -43,10 +43,10 @@ test('opt-in exact knowledge reads cross stdio and scoped TLS receiver', {timeou
  const call=async(c,args={documentId:'doc',generation:0})=>c.callTool({name:'knowledge_read_version',arguments:args});
  const disabled=await connect({enabled:false});assert.deepEqual((await disabled.listTools()).tools.map(x=>x.name),['discover','resolve']);
  const listenerDisabled=await connect({enabled:false,list:true});const beforeDisabled=(await provider.control('metrics')).requests.length;assert.deepEqual(JSON.parse((await listenerDisabled.callTool({name:'knowledge_list',arguments:{}})).content[0].text),{status:'unknown'});assert.equal((await provider.control('metrics')).requests.length,beforeDisabled);
- const writeOnly=await connect({enabled:false,write:true});assert.deepEqual((await writeOnly.listTools()).tools.map(x=>x.name),['discover','resolve','claim','submit','approve','reject','reconcile']);
+ const writeOnly=await connect({enabled:false,write:true});assert.deepEqual((await writeOnly.listTools()).tools.map(x=>x.name),['discover','resolve','claim','submit','approve','reject','hold','release','reconcile']);
  const writeBefore=requests;assert.equal(JSON.parse((await writeOnly.callTool({name:'claim',arguments:{operation:'bad!',task:'task',guardGeneration:0,taskGeneration:0}})).content[0].text).status,'invalid');assert.equal(requests,writeBefore);
  for(const reverse of [false,true]){
-  const combined=await connect({write:true,reverse});assert.deepEqual((await combined.listTools()).tools.map(x=>x.name),['discover','resolve','knowledge_read_version','claim','submit','approve','reject','reconcile']);
+  const combined=await connect({write:true,reverse});assert.deepEqual((await combined.listTools()).tools.map(x=>x.name),['discover','resolve','knowledge_read_version','claim','submit','approve','reject','hold','release','reconcile']);
   assert.deepEqual(JSON.parse((await call(combined)).content[0].text),{status:'advisory',version});
   const beforeCall=requests;const invalid=await combined.callTool({name:'claim',arguments:{operation:'op',task:'task',guardGeneration:0,taskGeneration:0,session:'bob',expectedActor:'bob',board:'wrong'}});assert.equal(JSON.parse(invalid.content[0].text).status,'invalid');assert.equal(requests,beforeCall);
   for(const args of [{documentId:'doc',generation:0,expectedActor:'bob'},{documentId:'doc',generation:0,guardGeneration:999999},{documentId:'doc',generation:0,session:'bob'}]){const r=await call(combined,args);assert.equal(JSON.parse(r.content[0].text).status,'invalid');}assert.equal(requests,beforeCall);

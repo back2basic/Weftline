@@ -49,7 +49,8 @@ export function parseInput(bytes){
  if(!proto||Object.getOwnPropertyDescriptor(proto,'byteLength').get.call(bytes)>8192)throw Error('input');
  return inputSnapshot(parseGuardedJson(bytes));
 }
-function observed(x){return exact(x,['generation','state','claimant'])&&Number.isSafeInteger(x.generation)&&x.generation>=0&&x.generation<=999999&&(x.generation===0?x.state==='ready'&&x.claimant===null:['claimed','review','completed'].includes(x.state)&&id(x.claimant));}
+function documents(x){return exact(x,['instructions','deliverable'])&&/^i[0-9a-f]{32}$/.test(x.instructions)&&(x.deliverable===null||/^d[0-9a-f]{32}$/.test(x.deliverable));}
+function observed(x){return exact(x,['generation','state','claimant'],['documents'])&&Number.isSafeInteger(x.generation)&&x.generation>=0&&x.generation<=999999&&(x.state==='ready'&&x.claimant===null||x.generation>0&&x.state==='held'&&x.claimant===null||x.generation>0&&x.state==='claimed'&&id(x.claimant)||x.generation>1&&x.state==='review'&&id(x.claimant)||x.generation>2&&x.state==='completed'&&id(x.claimant))&&(!Object.hasOwn(x,'documents')||documents(x.documents));}
 function validResult(x,c,input,status){
  const op=input.operation;
  if(status===202)return exact(x,['status'],['consistency','continuation'])&&x.status==='unknown'&&(!Object.hasOwn(x,'consistency')||x.consistency==='advisory-non-snapshot')&&(!Object.hasOwn(x,'continuation')||x.consistency==='advisory-non-snapshot'&&token(x.continuation,op));

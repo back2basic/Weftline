@@ -40,7 +40,7 @@ test('knowledge write tools are separately opt-in through actual stdio server', 
  const read=['--enable-knowledge-read','--knowledge-endpoint','https://provider.example.test/v1','--knowledge-project','project','--knowledge-database','db','--knowledge-table','versions','--knowledge-team','team'];
  for(const groups of [[...flags,...read,...task],[...task,...read,...flags],[...read,...flags,...task]]){
   const names=(await tools([...base,...groups])).map(x=>x.name);
-  assert.deepEqual(names,['discover','resolve','knowledge_read_version','knowledge_create','knowledge_edit','knowledge_reconcile','knowledge_ack','claim','submit','approve','reject','reconcile']);
+  assert.deepEqual(names,['discover','resolve','knowledge_read_version','knowledge_create','knowledge_edit','knowledge_reconcile','knowledge_ack','claim','submit','approve','reject','hold','release','reconcile']);
  }
  const shared=[...task];shared[2]=journal;
  const result=spawnSync(process.execPath,[...base,...flags,...shared],{env:{PATH:process.env.PATH,HOME:process.env.HOME,TMPDIR:process.env.TMPDIR,WEFTLINE_AGENT_SESSION:'alice'},input:'',encoding:'utf8',timeout:4000});
